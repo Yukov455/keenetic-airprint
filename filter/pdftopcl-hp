@@ -1,0 +1,26 @@
+#!/bin/sh
+# CUPS filter: PDF/URF/JPEG -> CUPS raster (Ghostscript) -> HP DeskJet PCL (rastertohp)
+PATH=/opt/bin:/opt/sbin:/opt/lib/cups/filter:/bin:/sbin
+export PATH
+export PPD=/opt/etc/cups/ppd/deskjet-c4500.ppd
+INFILE="${6:-}"
+T="${TMPDIR:-/tmp}"
+PDF="$T/hp-in-$$.pdf"
+RAS="$T/hp-$$.ras"
+cleanup() { rm -f "$PDF" "$RAS"; }
+trap cleanup EXIT
+if [ -n "$INFILE" ] && [ -f "$INFILE" ]; then
+  HDR=$(dd if="$INFILE" bs=8 count=1 2>/dev/null)
+  case "$HDR" in
+    %PDF*) cp "$INFILE" "$PDF" ;;
+    *) FINAL_CONTENT_TYPE=application/pdf /opt/lib/cups/filter/universal "$1" "$2" "$3" "$4" "$5" "$INFILE" > "$PDF" || exit 1 ;;
+  esac
+else
+  cat > "$PDF"
+fi
+dd if="$PDF" bs=4 count=1 2>/dev/null | grep -q '%PDF' || { echo "ERROR: input is not PDF" >&2; exit 1; }
+PAPER=a4
+echo " $5 " | grep -qi 'Letter' && PAPER=letter
+gs -q -dSAFER -dNOPAUSE -dBATCH -sDEVICE=cups -r300 -sPAPERSIZE=$PAPER -dFitPage \
+   -sOutputFile="$RAS" "$PDF" || { echo "ERROR: gs failed" >&2; exit 1; }
+exec /opt/lib/cups/filter/rastertohp "$1" "$2" "$3" "$4" "$5" "$RAS"
